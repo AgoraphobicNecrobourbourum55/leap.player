@@ -1,0 +1,407 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Leap — play a long video out of order</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+:root{
+  --bg:#1b1026; --bg2:#2a1740; --panel:rgba(255,255,255,.06); --line:rgba(255,255,255,.14);
+  --ink:#f3ebf8; --mute:#b9a8cc; --coral:#ff6b57; --mint:#7be0c3; --gold:#ffc857;
+  --serif:"Fraunces",Georgia,serif; --sans:"DM Sans",system-ui,sans-serif;
+}
+*{box-sizing:border-box}
+html,body{margin:0;min-height:100%}
+body{
+  font-family:var(--sans);color:var(--ink);line-height:1.5;
+  background:radial-gradient(1200px 700px at 85% -10%,#4a2377 0%,transparent 60%),
+             radial-gradient(900px 600px at -10% 110%,#17404a 0%,transparent 55%),var(--bg);
+  background-attachment:fixed;padding:28px clamp(16px,4vw,56px) 60px;
+}
+h1{font-family:var(--serif);font-weight:700;font-size:clamp(34px,6vw,64px);letter-spacing:-.02em;margin:0;line-height:1}
+h1 i{font-style:italic;color:var(--gold)}
+.sub{color:var(--mute);max-width:56ch;margin:10px 0 28px}
+button,input,select{font:inherit;color:inherit}
+:focus-visible{outline:2px solid var(--mint);outline-offset:2px}
+.drop{
+  border:2px dashed var(--line);border-radius:20px;padding:56px 24px;text-align:center;cursor:pointer;
+  background:var(--panel);transition:.2s;max-width:720px
+}
+.drop:hover,.drop.over{border-color:var(--gold);background:rgba(255,200,87,.08)}
+.drop b{font-family:var(--serif);font-size:24px;display:block;margin-bottom:6px}
+.drop span{color:var(--mute)}
+#app{display:none}
+.stage{position:relative;background:#000;border-radius:16px;overflow:hidden;aspect-ratio:16/9;max-height:68vh;width:100%;box-shadow:0 30px 80px rgba(0,0,0,.5)}
+.stage video{width:100%;height:100%;object-fit:contain;display:block}
+.flash{position:absolute;inset:0;background:var(--gold);opacity:0;pointer-events:none;mix-blend-mode:screen}
+.flash.go{animation:fl .45s ease-out}
+@keyframes fl{0%{opacity:.55}100%{opacity:0}}
+.hud{position:absolute;left:14px;bottom:12px;right:14px;display:flex;justify-content:space-between;gap:12px;font-size:13px;pointer-events:none;text-shadow:0 1px 6px #000}
+.hud .tag{background:rgba(20,10,30,.7);padding:4px 10px;border-radius:999px}
+.bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center;margin:14px 0}
+.btn{background:var(--panel);border:1px solid var(--line);border-radius:999px;padding:8px 16px;cursor:pointer;transition:.15s}
+.btn:hover{border-color:var(--ink)}
+.btn.primary{background:var(--coral);border-color:var(--coral);color:#1b0b12;font-weight:700}
+.bar .grow{flex:1}
+input[type=range]{accent-color:var(--gold)}
+.map{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:14px 14px 6px}
+.map svg{width:100%;height:auto;display:block;overflow:visible}
+.arc{fill:none;stroke:rgba(255,255,255,.22);stroke-width:1.5}
+.arc.on{stroke:var(--coral);stroke-width:3}
+.arc.done{stroke:rgba(123,224,195,.5)}
+.node{fill:var(--bg);stroke:var(--mute);stroke-width:2;cursor:pointer}
+.node.on{fill:var(--gold);stroke:var(--gold)}
+.node.done{stroke:var(--mint)}
+.base{stroke:var(--line);stroke-width:2}
+.ph{stroke:var(--gold);stroke-width:2}
+.maplabel{display:flex;justify-content:space-between;color:var(--mute);font-size:12px;margin-top:2px}
+.modes{display:flex;flex-wrap:wrap;gap:8px;margin:26px 0 14px}
+.modes button{background:none;border:1px solid var(--line);border-radius:12px;padding:10px 16px;cursor:pointer;text-align:left}
+.modes button strong{display:block;font-family:var(--serif);font-size:18px}
+.modes button small{color:var(--mute)}
+.modes button[aria-pressed=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.modes button[aria-pressed=true] small{color:#5b4670}
+.opts{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:14px;align-items:end;margin-bottom:12px}
+label{display:block;font-size:13px;color:var(--mute);margin-bottom:4px}
+.field{width:100%;background:rgba(0,0,0,.28);border:1px solid var(--line);border-radius:10px;padding:9px 12px}
+.hint{color:var(--mute);font-size:13px;margin:6px 0 0}
+.checks{display:flex;gap:18px;flex-wrap:wrap;margin:8px 0 18px;font-size:14px}
+.checks label{display:flex;gap:8px;align-items:center;color:var(--ink);margin:0}
+.hide{display:none!important}
+#err{color:var(--coral);min-height:1.4em;margin:6px 0}
+@media (prefers-reduced-motion:reduce){.flash.go{animation:none}}
+</style>
+</head>
+<body>
+
+<h1>Leap<i>.</i></h1>
+<p class="sub">Load a long video and watch it play out of order. Fibonacci, Caesar, secret and hand-made sequences decide where it jumps next.</p>
+
+<label class="drop" id="drop" tabindex="0">
+  <input type="file" id="file" accept="video/*,.mp4" hidden>
+  <b>Drop your .mp4 here</b>
+  <span>or click to choose a file. It stays on your computer and nothing is uploaded.</span>
+</label>
+
+<div id="app">
+  <div class="stage" id="stage">
+    <video id="v" playsinline></video>
+    <div class="flash" id="flash"></div>
+    <div class="hud"><span class="tag" id="hudL">—</span><span class="tag" id="hudR">—</span></div>
+  </div>
+
+  <div class="bar">
+    <button class="btn primary" id="play">Start sequence</button>
+    <button class="btn" id="prev" aria-label="Previous leap">Back</button>
+    <button class="btn" id="next" aria-label="Next leap">Leap</button>
+    <span class="grow"></span>
+    <label style="margin:0">Volume</label>
+    <input type="range" id="vol" min="0" max="1" step="0.05" value="1">
+    <button class="btn" id="fs">Fullscreen</button>
+    <button class="btn" id="swap">Change video</button>
+  </div>
+
+  <div class="map">
+    <svg id="map" viewBox="0 0 1000 130" preserveAspectRatio="none" role="img" aria-label="Map of leaps across the video"></svg>
+    <div class="maplabel"><span>0:00</span><span id="durLbl"></span></div>
+  </div>
+
+  <div class="modes" id="modes">
+    <button data-m="fib" aria-pressed="true"><strong>Fibonacci</strong><small>Spiral outward, mirrored back</small></button>
+    <button data-m="caesar" aria-pressed="false"><strong>Caesar</strong><small>Spell a message with shifted letters</small></button>
+    <button data-m="secret" aria-pressed="false"><strong>Secret</strong><small>A passphrase seeds the path</small></button>
+    <button data-m="custom" aria-pressed="false"><strong>Your own</strong><small>List your own timestamps</small></button>
+    <button data-m="primes" aria-pressed="false"><strong>Primes</strong><small>2, 3, 5, 7… indivisible leaps</small></button>
+    <button data-m="lucas" aria-pressed="false"><strong>Lucas</strong><small>Fibonacci’s darker twin</small></button>
+    <button data-m="squares" aria-pressed="false"><strong>Squares</strong><small>1, 4, 9, 16… accelerating</small></button>
+    <button data-m="tri" aria-pressed="false"><strong>Triangular</strong><small>1, 3, 6, 10… stacked steps</small></button>
+    <button data-m="pow2" aria-pressed="false"><strong>Powers of two</strong><small>Doubling toward the end</small></button>
+    <button data-m="phi" aria-pressed="false"><strong>Golden ratio</strong><small>Never lands twice in a spot</small></button>
+    <button data-m="pi" aria-pressed="false"><strong>Digits of pi</strong><small>3.14159… picks the tenth</small></button>
+    <button data-m="collatz" aria-pressed="false"><strong>Collatz</strong><small>Hailstone numbers up and down</small></button>
+    <button data-m="atbash" aria-pressed="false"><strong>Atbash</strong><small>Alphabet reversed, A↔Z</small></button>
+    <button data-m="vig" aria-pressed="false"><strong>Vigenère</strong><small>Message plus a keyword</small></button>
+    <button data-m="morse" aria-pressed="false"><strong>Morse code</strong><small>Short and long leaps</small></button>
+    <button data-m="nums" aria-pressed="false"><strong>My numbers</strong><small>Type any numbers you like</small></button>
+    <button data-m="rule" aria-pressed="false"><strong>My rule</strong><small>Start values plus a formula</small></button>
+    <button data-m="pat" aria-pressed="false"><strong>My cipher</strong><small>Your own shift pattern</small></button>
+    <button data-m="mix" aria-pressed="false"><strong>Everything</strong><small>All of them, interleaved</small></button>
+  </div>
+
+  <div class="opts">
+    <div data-for="caesar atbash vig morse pat mix"><label for="msg">Message</label><input class="field" id="msg" value="Hello world"></div>
+    <div data-for="caesar mix"><label for="shift">Caesar shift: <b id="shiftV">3</b></label><input type="range" id="shift" min="1" max="25" value="3" style="width:100%"></div>
+    <div data-for="vig mix"><label for="key">Keyword</label><input class="field" id="key" value="lemon"></div>
+    <div data-for="collatz mix"><label for="col">Collatz start number</label><input class="field" id="col" type="number" min="2" max="9999" value="27"></div>
+    <div data-for="nums" style="grid-column:1/-1"><label for="nums">Your numbers</label><input class="field" id="nums" value="7, 14, 21, 35, 56, 91, 3, 8"><p class="hint">Any list, like 1, 1, 2, 3, 5 or 7, 14, 21. Pick how they map onto the video below.</p></div>
+    <div data-for="nums rule"><label for="unit">Numbers mean</label><select class="field" id="unit"><option value="fit">Spread across the whole video</option><option value="pct">Percent of the video</option><option value="min">Minutes</option><option value="sec">Seconds</option></select></div>
+    <div data-for="rule"><label for="st">Start values</label><input class="field" id="st" value="1, 2"></div>
+    <div data-for="rule"><label for="rule">Rule for the next number</label><input class="field" id="rule" value="a + b + n"></div>
+    <div data-for="rule"><label for="cnt">How many numbers</label><input class="field" id="cnt" type="number" min="3" max="60" value="20"></div>
+    <p class="hint" data-for="rule" style="grid-column:1/-1;margin:-6px 0 0">a is the last number, b the one before it, n the position (1, 2, 3…). Use + - * / % ** and sqrt, abs, floor, sin, min, max. Start 1, 1 with a + b gives Fibonacci.</p>
+    <div data-for="pat" ><label for="patv">Shift pattern</label><input class="field" id="patv" value="3, 1, 4, 1, 5, 9"><p class="hint">Each letter of the message moves by the next shift, cycling. Use negatives to go backward.</p></div>
+    <div data-for="secret mix"><label for="pass">Secret passphrase</label><input class="field" id="pass" value="open sesame"></div>
+    <div data-for="custom mix" style="grid-column:1/-1"><label for="cust">Your sequence</label><input class="field" id="cust" value="1:30:00, 5%, 0:12:00, 90%, 45m, 20m, 1h10m"><p class="hint">Use h:m:s, 45m, 1h10m, 600 (seconds) or 25%. Separate with commas.</p></div>
+    <div><label for="len">Seconds per leap: <b id="lenV">10</b></label><input type="range" id="len" min="2" max="60" value="10" style="width:100%"></div>
+  </div>
+  <div class="checks">
+    <label><input type="checkbox" id="pp" checked> Play it back in reverse order too</label>
+    <label><input type="checkbox" id="mir" checked> Mirror each number from the end (my numbers and my rule)</label>
+    <label><input type="checkbox" id="loop" checked> Loop forever</label>
+    <label><input type="checkbox" id="fl" checked> Flash on each leap</label>
+  </div>
+  <div id="err" role="status"></div>
+</div>
+
+<script>
+const $=id=>document.getElementById(id);
+const v=$('v'),fmt=s=>{s=Math.max(0,Math.floor(s));const h=Math.floor(s/3600),m=Math.floor(s%3600/60),x=s%60;return (h?h+':'+String(m).padStart(2,'0'):m)+':'+String(x).padStart(2,'0')};
+let D=0,mode='fib',seq=[],idx=0,running=false,url=null;
+
+/* ---------- loading ---------- */
+const drop=$('drop'),file=$('file');
+drop.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();file.click()}});
+['dragover','dragenter'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.add('over')}));
+['dragleave','drop'].forEach(t=>drop.addEventListener(t,e=>{e.preventDefault();drop.classList.remove('over')}));
+drop.addEventListener('drop',e=>load(e.dataTransfer.files[0]));
+file.addEventListener('change',()=>load(file.files[0]));
+$('swap').onclick=()=>{running=false;v.pause();$('app').style.display='none';drop.style.display='';file.value=''};
+function load(f){
+  if(!f)return;
+  if(url)URL.revokeObjectURL(url);
+  url=URL.createObjectURL(f);v.src=url;
+  v.onloadedmetadata=()=>{
+    D=v.duration;
+    drop.style.display='none';$('app').style.display='block';
+    $('durLbl').textContent=fmt(D);
+    $('err').textContent=D<7200?'Heads up: this video is '+fmt(D)+' long. Leap works best with 2 hours or more, but it will still scale to fit.':'';
+    rebuild();
+  };
+  v.onerror=()=>{$('err').textContent='This file could not be played. Try an H.264 .mp4.'};
+}
+
+/* ---------- sequence builders ---------- */
+const clip=()=>+$('len').value;
+const clamp=t=>Math.min(Math.max(0,t),Math.max(0,D-clip()-1));
+function fibSeq(){
+  const f=[1,2];while(f.length<20)f.push(f[f.length-1]+f[f.length-2]);
+  const mx=f[f.length-1],out=[];
+  f.forEach(n=>{const t=D*n/mx;out.push({t:clamp(t),label:'Fibonacci '+n});out.push({t:clamp(D-t),label:'Fibonacci '+n+' (mirror)'})});
+  return out;
+}
+function caesarSeq(){
+  const s=+$('shift').value,out=[],chunk=D/26;
+  for(const ch of $('msg').value.toUpperCase()){
+    const i=ch.charCodeAt(0)-65;if(i<0||i>25)continue;
+    const c=(i+s)%26;
+    out.push({t:clamp(c*chunk+chunk*.1),label:ch+' → '+String.fromCharCode(65+c)});
+  }
+  return out;
+}
+function hash(str){let h=1779033703^str.length;for(let i=0;i<str.length;i++){h=Math.imul(h^str.charCodeAt(i),3432918353);h=h<<13|h>>>19}return()=>{h=Math.imul(h^h>>>16,2246822507);h=Math.imul(h^h>>>13,3266489909);return(h^=h>>>16)>>>0}}
+function rng(seed){let a=seed;return()=>{a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+function secretSeq(){
+  const r=rng(hash($('pass').value||'secret')()),out=[];
+  for(let i=0;i<24;i++){
+    // alternate between the early and late halves so it always leaps far
+    const half=i%2?0.5:0;
+    out.push({t:clamp((half+r()*.5)*D),label:'Secret '+(i+1)});
+  }
+  return out;
+}
+
+/* ---------- more sequences ---------- */
+function numSeq(nums,name){
+  const mx=Math.max(...nums),out=[];
+  nums.forEach(n=>{const t=D*n/mx;out.push({t:clamp(t),label:name+' '+n});out.push({t:clamp(D-t),label:name+' '+n+' (mirror)'})});
+  return out;
+}
+function primeSeq(){const p=[];for(let n=2;p.length<22;n++)if(p.every(q=>n%q))p.push(n);return numSeq(p,'Prime')}
+function lucasSeq(){const l=[2,1];while(l.length<20)l.push(l[l.length-1]+l[l.length-2]);return numSeq(l.slice(1),'Lucas')}
+function squareSeq(){return numSeq(Array.from({length:20},(_,i)=>(i+1)**2),'Square')}
+function triSeq(){return numSeq(Array.from({length:22},(_,i)=>(i+1)*(i+2)/2),'Triangular')}
+function pow2Seq(){return numSeq(Array.from({length:14},(_,i)=>2**(i+1)),'2^')}
+function phiSeq(){
+  return Array.from({length:30},(_,i)=>({t:clamp(((i+1)*0.6180339887%1)*D),label:'Golden step '+(i+1)}));
+}
+function piSeq(){
+  const d='31415926535897932384626433832795028841971';
+  return [...d].map((x,i)=>({t:clamp((+x/10+(i%7)*.013)*D),label:'Pi digit '+x}));
+}
+function collatzSeq(){
+  let n=Math.max(2,+$('col').value||27);const a=[n];
+  while(n!==1&&a.length<90){n=n%2?3*n+1:n/2;a.push(n)}
+  const mx=Math.max(...a);
+  return a.map(v=>({t:clamp(D*v/mx),label:'Collatz '+v}));
+}
+function letterIdx(ch){const i=ch.toUpperCase().charCodeAt(0)-65;return i>=0&&i<26?i:-1}
+function atbashSeq(){
+  const out=[],chunk=D/26;
+  for(const ch of $('msg').value){const i=letterIdx(ch);if(i<0)continue;const c=25-i;
+    out.push({t:clamp(c*chunk+chunk*.1),label:ch.toUpperCase()+' → '+String.fromCharCode(65+c)})}
+  return out;
+}
+function vigSeq(){
+  const key=[...($('key').value||'a')].map(letterIdx).filter(i=>i>=0);if(!key.length)key.push(0);
+  const out=[],chunk=D/26;let k=0;
+  for(const ch of $('msg').value){const i=letterIdx(ch);if(i<0)continue;
+    const c=(i+key[k++%key.length])%26;
+    out.push({t:clamp(c*chunk+chunk*.1),label:ch.toUpperCase()+' → '+String.fromCharCode(65+c)})}
+  return out;
+}
+const MORSE={A:'.-',B:'-...',C:'-.-.',D:'-..',E:'.',F:'..-.',G:'--.',H:'....',I:'..',J:'.---',K:'-.-',L:'.-..',M:'--',N:'-.',O:'---',P:'.--.',Q:'--.-',R:'.-.',S:'...',T:'-',U:'..-',V:'...-',W:'.--',X:'-..-',Y:'-.--',Z:'--..'};
+function morseSeq(){
+  const out=[],chunk=D/26,c=clip();
+  for(const ch of $('msg').value){const i=letterIdx(ch);if(i<0)continue;
+    const code=MORSE[ch.toUpperCase()];
+    [...code].forEach((sy,j)=>{
+      const len=sy==='.'?Math.max(1.5,c*.3):c;
+      out.push({t:clamp(i*chunk+j*(chunk/code.length)),len,label:ch.toUpperCase()+' '+code+(sy==='.'?' dot':' dash')});
+    });
+  }
+  return out;
+}
+
+/* ---------- your own sequences ---------- */
+const nlist=str=>str.split(/[,;\s]+/).map(parseFloat).filter(x=>isFinite(x));
+function userNums(nums,name){
+  if(!nums.length){$('err').textContent='Rule error: no numbers to use.';return[]}
+  const u=$('unit').value,mir=$('mir').checked,out=[];
+  const mult={pct:D/100,min:60,sec:1}[u];
+  const mx=Math.max(...nums.map(Math.abs))||1;
+  nums.forEach(n=>{
+    let t=u==='fit'?D*Math.abs(n)/mx:(((n*mult)%D)+D)%D;
+    const lab=name+' '+(+n.toFixed(2));
+    out.push({t:clamp(t),label:lab});
+    if(mir)out.push({t:clamp(D-t),label:lab+' (mirror)'});
+  });
+  return out;
+}
+function numsSeq(){return userNums(nlist($('nums').value),'Yours')}
+const OKID=new Set(['n','a','b','Math','abs','floor','ceil','round','sqrt','pow','sin','cos','tan','min','max','log','PI']);
+function ruleSeq(){
+  const e=($('rule').value||'').replace(/\^/g,'**');
+  const ids=e.match(/[A-Za-z_]+/g)||[];
+  if(!/^[0-9A-Za-z_+\-*\/%().,\s]*$/.test(e)||ids.some(x=>!OKID.has(x))){$('err').textContent='Rule error: use only a, b, n, numbers, + - * / % ** and sqrt, abs, floor, sin, min, max.';return[]}
+  let f;try{f=new Function('n','a','b','with(Math){return('+e+')}')}catch(x){$('err').textContent='Rule error: that formula is not valid.';return[]}
+  const a=nlist($('st').value),cnt=Math.min(60,Math.max(3,+$('cnt').value||20));
+  if(!a.length)a.push(1);
+  let guard=0;
+  while(a.length<cnt&&guard++<200){
+    let v;try{v=f(a.length+1,a[a.length-1],a.length>1?a[a.length-2]:0)}catch(x){v=NaN}
+    if(!isFinite(v)){$('err').textContent='Rule error: the rule gave a non-number.';return[]}
+    a.push(v);
+  }
+  if($('err').textContent.startsWith('Rule error'))$('err').textContent='';
+  return userNums(a,'Rule');
+}
+function patSeq(){
+  const sh=nlist($('patv').value);if(!sh.length)sh.push(1);
+  const out=[],chunk=D/26;let k=0;
+  for(const ch of $('msg').value){const i=letterIdx(ch);if(i<0)continue;
+    const c=(((i+sh[k++%sh.length])%26)+26)%26;
+    out.push({t:clamp(c*chunk+chunk*.1),label:ch.toUpperCase()+' → '+String.fromCharCode(65+c)})}
+  return out;
+}
+function parseTok(s){
+  s=s.trim().toLowerCase();if(!s)return null;
+  if(s.endsWith('%'))return parseFloat(s)/100*D;
+  if(s.includes(':')){return s.split(':').reduce((a,p)=>a*60+(+p||0),0)}
+  let m=s.match(/^(?:(\d+(?:\.\d+)?)h)?(?:(\d+(?:\.\d+)?)m)?(?:(\d+(?:\.\d+)?)s)?$/);
+  if(m&&(m[1]||m[2]||m[3]))return (+m[1]||0)*3600+(+m[2]||0)*60+(+m[3]||0);
+  const n=parseFloat(s);return isNaN(n)?null:n;
+}
+function customSeq(){
+  return $('cust').value.split(',').map(parseTok).filter(t=>t!==null&&t<D).map(t=>({t:clamp(t),label:'Yours '+fmt(t)}));
+}
+function mixSeq(){
+  const a=[fibSeq(),caesarSeq(),secretSeq(),customSeq(),primeSeq(),piSeq(),phiSeq(),vigSeq(),collatzSeq(),numsSeq(),ruleSeq(),patSeq()],out=[],n=Math.max(...a.map(x=>x.length));
+  for(let i=0;i<n;i++)a.forEach(x=>{if(x[i])out.push(x[i])});
+  return out;
+}
+function rebuild(keepPlaying){
+  let s=({fib:fibSeq,caesar:caesarSeq,secret:secretSeq,custom:customSeq,mix:mixSeq,primes:primeSeq,lucas:lucasSeq,squares:squareSeq,tri:triSeq,pow2:pow2Seq,phi:phiSeq,pi:piSeq,collatz:collatzSeq,atbash:atbashSeq,vig:vigSeq,morse:morseSeq,nums:numsSeq,rule:ruleSeq,pat:patSeq})[mode]();
+  if($('pp').checked&&s.length>1)s=s.concat(s.slice(0,-1).reverse().map(x=>({...x,label:x.label+' (rewind)'})));
+  seq=s;idx=Math.min(idx,Math.max(0,seq.length-1));
+  if(!seq.length&&!$('err').textContent)$('err').textContent='This setting produced no leaps. Check your input.';
+  else if(D>=7200)$('err').textContent='';
+  drawMap();
+  if(keepPlaying&&running)go(0);
+}
+
+/* ---------- playback ---------- */
+function go(i){
+  if(!seq.length)return;
+  if(i>=seq.length){if($('loop').checked)i=0;else{running=false;v.pause();$('play').textContent='Start sequence';return}}
+  if(i<0)i=seq.length-1;
+  idx=i;const s=seq[idx];
+  v.currentTime=s.t;
+  if(running)v.play().catch(()=>{});
+  if($('fl').checked){const f=$('flash');f.classList.remove('go');void f.offsetWidth;f.classList.add('go')}
+  $('hudL').textContent=s.label;
+  paint();
+}
+function tick(){
+  if(running&&seq.length){
+    const s=seq[idx];
+    if(v.currentTime>=s.t+(s.len||clip())||v.ended)go(idx+1);
+  }
+  $('hudR').textContent=fmt(v.currentTime)+' / '+fmt(D)+'  ·  leap '+(idx+1)+' of '+seq.length;
+  const ph=$('ph');if(ph){const x=v.currentTime/D*1000;ph.setAttribute('x1',x);ph.setAttribute('x2',x)}
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+$('play').onclick=()=>{
+  if(!running){running=true;$('play').textContent='Pause';go(idx)}
+  else{running=false;v.pause();$('play').textContent='Resume'}
+};
+$('next').onclick=()=>go(idx+1);
+$('prev').onclick=()=>go(idx-1);
+$('vol').oninput=e=>v.volume=e.target.value;
+$('fs').onclick=()=>document.fullscreenElement?document.exitFullscreen():$('stage').requestFullscreen();
+document.addEventListener('keydown',e=>{
+  if(/INPUT|TEXTAREA/.test(document.activeElement.tagName)&&document.activeElement.type!=='range')return;
+  if(e.key==='ArrowRight')go(idx+1);
+  else if(e.key==='ArrowLeft')go(idx-1);
+  else if(e.key===' '&&$('app').style.display==='block'){e.preventDefault();$('play').click()}
+});
+
+/* ---------- map ---------- */
+function drawMap(){
+  const svg=$('map'),X=t=>t/D*1000,B=100;
+  let h='<line class="base" x1="0" y1="'+B+'" x2="1000" y2="'+B+'"/>';
+  for(let i=0;i<seq.length-1;i++){
+    const a=X(seq[i].t),b=X(seq[i+1].t),hh=Math.min(92,12+Math.abs(b-a)*.18);
+    h+='<path class="arc" data-i="'+i+'" d="M'+a+' '+B+' Q'+(a+b)/2+' '+(B-hh*2)+' '+b+' '+B+'"/>';
+  }
+  seq.forEach((s,i)=>{h+='<circle class="node" data-i="'+i+'" cx="'+X(s.t)+'" cy="'+B+'" r="5"><title>'+s.label+' at '+fmt(s.t)+'</title></circle>'});
+  h+='<line id="ph" class="ph" x1="0" x2="0" y1="'+(B-14)+'" y2="'+(B+16)+'"/>';
+  svg.innerHTML=h;
+  svg.querySelectorAll('.node').forEach(n=>n.onclick=()=>go(+n.dataset.i));
+  paint();
+}
+function paint(){
+  document.querySelectorAll('#map .node').forEach(n=>{const i=+n.dataset.i;n.classList.toggle('on',i===idx);n.classList.toggle('done',i<idx)});
+  document.querySelectorAll('#map .arc').forEach(a=>{const i=+a.dataset.i;a.classList.toggle('on',i===idx);a.classList.toggle('done',i<idx)});
+}
+
+/* ---------- controls ---------- */
+function showOpts(){
+  document.querySelectorAll('[data-for]').forEach(el=>el.classList.toggle('hide',!el.dataset.for.split(' ').includes(mode)));
+}
+$('modes').addEventListener('click',e=>{
+  const b=e.target.closest('button');if(!b)return;
+  mode=b.dataset.m;
+  document.querySelectorAll('#modes button').forEach(x=>x.setAttribute('aria-pressed',x===b));
+  idx=0;showOpts();rebuild(true);
+});
+['msg','shift','pass','cust','len','pp','key','col','nums','unit','mir','st','rule','cnt','patv'].forEach(id=>$(id).addEventListener('input',()=>{
+  $('shiftV').textContent=$('shift').value;$('lenV').textContent=$('len').value;
+  idx=0;rebuild(true);
+}));
+showOpts();
+</script>
+</body>
+</html>
